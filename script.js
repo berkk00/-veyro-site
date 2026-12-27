@@ -1,702 +1,244 @@
-let cart = [];
-let selectedProduct = {
-  name: "",
-  price: 0,
-  image: "",
-  size: ""
+
+const $ = id => document.getElementById(id);
+const money = n => new Intl.NumberFormat("tr-TR").format(n) + " TL";
+let category = "Tümü", selected = null, selectedSize = "", cart = [];
+let query = "";
+const normalize = s => s.toLocaleLowerCase("tr-TR");
+function openDialog(id) { const d=$(id); if(!d.open) d.showModal(); }
+function closeDialog(id) { const d=$(id); if(d.open) d.close(); }
+function closeMenu(){ closeDialog("menuPanel"); }
+function makeButton(label, fn, cls="") {
+ const b=document.createElement("button"); b.type="button"; b.textContent=label; b.className=cls; b.addEventListener("click",fn); return b;
+}
+function setCategory(c) {
+ category=c; $("color").value=""; $("sizeFilter").value=""; $("search").value=""; query="";
+ closeMenu(); renderCategories(); renderProducts();
+}
+function renderCategories(){
+ for(const id of ["categories","menuCategories"]){
+  const el=$(id); el.replaceChildren();
+  ["Tümü",...CATEGORIES].forEach(c=>{
+   const b=makeButton(c,()=>{setCategory(c); $("collection").scrollIntoView({behavior:"smooth"});}, c===category?"chosen":"");
+   b.setAttribute("aria-pressed",String(c===category)); el.append(b);
+  });
+ }
+}
+function renderProducts(){
+ let list=PRODUCTS.filter(p=>(category==="Tümü"||p.category===category)&&
+ (!$("color").value||p.color===$("color").value)&&
+ (!$("sizeFilter").value||p.sizes.includes($("sizeFilter").value))&&
+ (!query||normalize(p.name+" "+p.color+" "+p.category).includes(normalize(query))));
+ const sort=$("sort").value;
+ if(sort==="low") list.sort((a,b)=>a.price-b.price);
+ if(sort==="high") list.sort((a,b)=>b.price-a.price);
+ if(sort==="new") list.reverse(); // Son eklenen ürün listenin sonunda olmalı.
+ $("products").replaceChildren();
+ list.forEach(p=>{
+  const b=makeButton("",()=>openProduct(p),"product");
+  const img=document.createElement("img"); img.src=p.image; img.alt=p.name; img.loading="lazy";
+  const name=document.createElement("span"); name.className="product-name"; name.textContent=p.name;
+  const price=document.createElement("span"); price.className="product-price"; price.textContent=money(p.price);
+  b.append(img,name,price); $("products").append(b);
+ });
+ $("empty").hidden=list.length!==0; $("resultCount").textContent=list.length+" ürün";
+}
+function openProduct(p){
+ selected=p; selectedSize="";
+ $("detailImage").src=p.image; $("detailImage").alt=p.name;
+ $("detailName").textContent=p.name; $("detailPrice").textContent=money(p.price);
+ $("detailCategory").textContent=p.category; $("detailColor").textContent="Renk: "+p.color;
+ $("sizeError").textContent=""; $("sizes").replaceChildren();
+ p.sizes.forEach(size=>{
+  const b=makeButton(size,()=>{
+   selectedSize=size; $("sizeError").textContent="";
+   [...$("sizes").children].forEach(x=>{x.classList.toggle("chosen",x===b);x.setAttribute("aria-pressed",String(x===b));});
+  }); b.setAttribute("aria-pressed","false"); $("sizes").append(b);
+ });
+ openDialog("productDetail");
+}
+$("addCart").onclick=()=>{
+ if(!selected || !selectedSize){$("sizeError").textContent="Lütfen beden seçin.";return;}
+ const item=cart.find(x=>x.id===selected.id&&x.size===selectedSize);
+ if(item) item.qty++; else cart.push({id:selected.id,size:selectedSize,qty:1});
+ renderCart(); closeDialog("productDetail"); openDialog("cartPanel");
 };
-let productPhotos = [];
-let currentPhoto = 0;
-// ============================
-// SEPETİ AÇ
-// ============================
-function openCart() {
-  const cartPanel = document.getElementById("cartPanel");
-  if (cartPanel) {
-    cartPanel.classList.add("open");
-  }
+const productFor = item => PRODUCTS.find(p=>p.id===item.id);
+const total = () => cart.reduce((n,x)=>n+productFor(x).price*x.qty,0);
+function renderCart(){
+ $("cartItems").replaceChildren();
+ if(!cart.length){const p=document.createElement("p");p.textContent="Sepetiniz boş."; $("cartItems").append(p);}
+ cart.forEach((item,i)=>{
+  const p=productFor(item), row=document.createElement("div");row.className="cart-row";
+  const img=document.createElement("img");img.src=p.image;img.alt=p.name;
+  const info=document.createElement("div"), name=document.createElement("strong");name.textContent=p.name;
+  const desc=document.createElement("p");desc.textContent="Beden: "+item.size+" · "+money(p.price*item.qty);
+  const controls=document.createElement("div");controls.className="quantity";
+  controls.append(makeButton("−",()=>{if(--item.qty<=0)cart.splice(i,1);renderCart();}),document.createTextNode(String(item.qty)),makeButton("+",()=>{item.qty++;renderCart();}),makeButton("Kaldır",()=>{cart.splice(i,1);renderCart();},"remove"));
+  info.append(name,desc,controls);row.append(img,info);$("cartItems").append(row);
+ });
+ $("cartCount").textContent=cart.reduce((n,x)=>n+x.qty,0);
+ $("cartTotal").textContent="Toplam: "+money(total()); $("checkout").disabled=!cart.length;
 }
-// ============================
-// SEPETİ KAPAT
-// ============================
-function closeCart() {
-  const cartPanel = document.getElementById("cartPanel");
-  if (cartPanel) {
-    cartPanel.classList.remove("open");
-  }
+$("checkout").onclick=()=>{
+ if(!cart.length)return;
+ $("orderSummary").replaceChildren();
+ cart.forEach(x=>{const p=productFor(x),line=document.createElement("p");line.textContent=p.name+" / "+x.size+" × "+x.qty+" — "+money(p.price*x.qty);$("orderSummary").append(line);});
+ const t=document.createElement("strong");t.textContent="Toplam: "+money(total());$("orderSummary").append(t);
+ $("orderError").textContent="";closeDialog("cartPanel");openDialog("orderForm");
+};
+$("orderFormElement").addEventListener("submit",async e=>{
+ e.preventDefault(); if(!cart.length)return;
+ const btn=e.currentTarget.querySelector("button[type=submit]");if(btn.disabled)return;
+ const data=new FormData();data.append("_subject","VEYRO Yeni Sipariş");
+ for(const [label,id] of [["Ad Soyad","customerName"],["Telefon","customerPhone"],["İl","customerCity"],["İlçe","customerDistrict"],["Adres","customerAddress"]]) data.append(label,$(id).value.trim());
+ const amount=total();
+ data.append("Sipariş Detayları",cart.map(x=>{const p=productFor(x);return p.name+" / "+x.size+" / "+x.qty+" adet / "+money(p.price*x.qty);}).join("\n"));
+ data.append("Toplam Tutar",money(amount));
+ btn.disabled=true;btn.textContent="GÖNDERİLİYOR...";$("orderError").textContent="";
+ try{
+  const res=await fetch("https://formspree.io/f/mqpkznnp",{method:"POST",body:data,headers:{Accept:"application/json"}});
+  if(!res.ok) throw Error("Gönderilemedi");
+  cart=[];renderCart();e.target.reset();closeDialog("orderForm");
+  $("successTotal").textContent="Sipariş toplamı: "+money(amount);openDialog("successMessage");
+ }catch(err){$("orderError").textContent="Sipariş gönderilemedi. Bağlantınızı kontrol edip tekrar deneyin.";}
+ finally{btn.disabled=false;btn.textContent="SİPARİŞİ GÖNDER";}
+});
+document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>closeDialog(b.dataset.close));
+$("menuBtn").onclick=()=>openDialog("menuPanel");
+$("cartBtn").onclick=()=>openDialog("cartPanel");
+$("searchBtn").onclick=()=>{$("searchArea").hidden=false;$("collection").scrollIntoView({behavior:"smooth"});$("search").focus({preventScroll:true});};
+$("search").oninput=e=>{query=e.target.value;renderProducts();};
+for(const id of ["color","sizeFilter","sort"]) $(id).onchange=renderProducts;
+for(const [id,values] of [["color",[...new Set(PRODUCTS.map(p=>p.color))]],["sizeFilter",[...new Set(PRODUCTS.flatMap(p=>p.sizes))]]]){
+ values.forEach(v=>{const o=document.createElement("option");o.value=v;o.textContent=v;$(id).append(o);});
 }
-// ============================
-// ÜRÜN DETAYINI AÇ
-// ============================
-function openProduct(name, price, image) {
-  selectedProduct = {
-    name: name,
-    price: price,
-    image: image,
-    size: ""
-  };
-  const detailName =
-    document.getElementById("detailName");
-  const detailPrice =
-    document.getElementById("detailPrice");
-  if (detailName) {
-    detailName.textContent = name;
-  }
-  if (detailPrice) {
-    detailPrice.textContent = price + " TL";
-  }
-  if (name.includes("Siyah")) {
-    setProductPhotos([
-      "IMG_1713.jpeg",
-      "IMG_1715.jpeg",
-      "IMG_1716.jpeg"
-    ]);
-  } else {
-    setProductPhotos([
-      image
-    ]);
-  }
-  document.querySelectorAll(".size").forEach(function(button) {
-    button.classList.remove("selected");
-  });
-  const productDetail =
-    document.getElementById("productDetail");
-  if (productDetail) {
-    productDetail.classList.add("active");
-  }
-  document.body.style.overflow = "hidden";
-}
-// ============================
-// ÜRÜN DETAYINI KAPAT
-// ============================
-function closeProduct() {
-  const productDetail =
-    document.getElementById("productDetail");
-  if (productDetail) {
-    productDetail.classList.remove("active");
-  }
-  document.body.style.overflow = "auto";
-}
-// ============================
-// BEDEN SEÇ
-// ============================
-function selectSize(button, size) {
-  document.querySelectorAll(".size").forEach(function(item) {
-    item.classList.remove("selected");
-  });
-  button.classList.add("selected");
-  selectedProduct.size = size;
-}
-// ============================
-// GALERİ
-// ============================
-function setProductPhotos(photos) {
-  productPhotos = photos;
-  currentPhoto = 0;
-  showPhoto();
-  createThumbnails();
-  const arrows =
-    document.querySelectorAll(".gallery-arrow");
-  arrows.forEach(function(arrow) {
-    if (productPhotos.length <= 1) {
-      arrow.style.display = "none";
-    } else {
-      arrow.style.display = "flex";
-    }
-  });
-}
-// ============================
-// FOTOĞRAF GÖSTER
-// ============================
-function showPhoto() {
-  const detailImage =
-    document.getElementById("detailImage");
-  if (!detailImage || productPhotos.length === 0) {
-    return;
-  }
-  detailImage.src =
-    productPhotos[currentPhoto];
-}
-// ============================
-// KÜÇÜK FOTOĞRAFLAR
-// ============================
-function createThumbnails() {
-  const container =
-    document.getElementById("thumbnailContainer");
-  if (!container) {
-    return;
-  }
-  container.innerHTML = "";
-  productPhotos.forEach(function(photo, index) {
-    const thumbnail =
-      document.createElement("img");
-    thumbnail.src = photo;
-    thumbnail.alt = "Ürün fotoğrafı";
-    thumbnail.className = "thumbnail";
-    if (index === currentPhoto) {
-      thumbnail.classList.add("active");
-    }
-    thumbnail.onclick = function() {
-      currentPhoto = index;
-      showPhoto();
-      createThumbnails();
-    };
-    container.appendChild(thumbnail);
-  });
-}
-// ============================
-// ÖNCEKİ FOTOĞRAF
-// ============================
-function previousPhoto() {
-  if (productPhotos.length <= 1) {
-    return;
-  }
-  currentPhoto--;
-  if (currentPhoto < 0) {
-    currentPhoto =
-      productPhotos.length - 1;
-  }
-  showPhoto();
-  createThumbnails();
-}
-// ============================
-// SONRAKİ FOTOĞRAF
-// ============================
-function nextPhoto() {
-  if (productPhotos.length <= 1) {
-    return;
-  }
-  currentPhoto++;
-  if (currentPhoto >= productPhotos.length) {
-    currentPhoto = 0;
-  }
-  showPhoto();
-  createThumbnails();
-}
-// ============================
-// SEPETE EKLE
-// ============================
-function addToCart() {
-  if (!selectedProduct.name) {
-    alert("Önce ürün seç!");
-    return;
-  }
-  if (!selectedProduct.size) {
-    alert("Lütfen beden seç!");
-    return;
-  }
-  const existingItem =
-    cart.find(function(item) {
-      return (
-        item.name === selectedProduct.name &&
-        item.size === selectedProduct.size
-      );
-    });
-  if (existingItem) {
-    existingItem.quantity++;
-  } else {
-    cart.push({
-      name: selectedProduct.name,
-      price: selectedProduct.price,
-      image: selectedProduct.image,
-      size: selectedProduct.size,
-      quantity: 1
-    });
-  }
-  updateCart();
-  closeProduct();
-  openCart();
-}
-// ============================
-// ADET ARTIR
-// ============================
-function increaseQuantity(index) {
-  if (!cart[index]) {
-    return;
-  }
-  cart[index].quantity++;
-  updateCart();
-}
-// ============================
-// ADET AZALT
-// ============================
-function decreaseQuantity(index) {
-  if (!cart[index]) {
-    return;
-  }
-  cart[index].quantity--;
-  if (cart[index].quantity <= 0) {
-    cart.splice(index, 1);
-  }
-  updateCart();
-}
-// ============================
-// ÜRÜNÜ SİL
-// ============================
-function removeFromCart(index) {
-  if (!cart[index]) {
-    return;
-  }
-  cart.splice(index, 1);
-  updateCart();
-}
-// ============================
-// SEPETİ GÜNCELLE
-// ============================
-function updateCart() {
-  const cartItems =
-    document.getElementById("cartItems");
-  const cartTotal =
-    document.getElementById("cartTotal");
-  const cartCount =
-    document.getElementById("cartCount");
-  if (!cartItems || !cartTotal) {
-    return;
-  }
-  if (cart.length === 0) {
-    cartItems.innerHTML = `
-      <div style="
-        text-align:center;
-        padding:30px 10px;
-        color:#777;
-      ">
-        Sepet boş.
-      </div>
-    `;
-    cartTotal.innerHTML = `
-      <div>
-        Toplam: 0 TL
-      </div>
-    `;
-    if (cartCount) {
-      cartCount.textContent = "0";
-    }
-    return;
-  }
-  let total = 0;
-  let count = 0;
-  cartItems.innerHTML = "";
-  cart.forEach(function(item, index) {
-    const itemTotal =
-      item.price * item.quantity;
-    total += itemTotal;
-    count += item.quantity;
-    const itemElement =
-      document.createElement("div");
-    itemElement.className =
-      "cart-item";
-    itemElement.innerHTML = `
-      <div style="
-        display:flex;
-        gap:12px;
-        align-items:flex-start;
-      ">
-        <img
-          src="${item.image}"
-          alt="${item.name}"
-          style="
-            width:80px;
-            height:80px;
-            object-fit:cover;
-            background:#f5f5f5;
-            flex-shrink:0;
-            border-radius:8px;
-          "
-        >
-        <div style="
-          flex:1;
-          min-width:0;
-        ">
-          <div class="cart-item-name">
-            ${item.name}
-          </div>
-          <div class="cart-item-info">
-            Beden: ${item.size}
-          </div>
-          <div class="cart-item-info">
-            ${item.price} TL
-          </div>
-          <div style="
-            display:flex;
-            align-items:center;
-            gap:8px;
-            margin-top:10px;
-          ">
-            <button
-              type="button"
-              onclick="decreaseQuantity(${index})"
-              style="
-                width:32px;
-                height:32px;
-                border:1px solid #ccc;
-                background:#fff;
-                font-size:20px;
-                cursor:pointer;
-              "
-            >
-              −
-            </button>
-            <span style="
-              min-width:25px;
-              text-align:center;
-              font-weight:bold;
-            ">
-              ${item.quantity}
+$("homeBtn").onclick=e=>{e.preventDefault();setCategory("Tümü");$("searchArea").hidden=true;$("sort").value="default";renderProducts();window.scrollTo({top:0,behavior:"smooth"});};
+renderCategories();renderProducts();renderCart();
+
+    function showInfo(type) {
+      const modal =
+        document.getElementById("infoModal");
+      const title =
+        document.getElementById("infoTitle");
+      const content =
+        document.getElementById("infoContent");
+      if (!modal || !title || !content) {
+        return;
+      }
+      closeMenu();
+      if (type === "about") {
+        title.textContent =
+          "Hakkımızda";
+        content.innerHTML = `
+          <p>
+            VEYRO, modern ve rahat giyim
+            tarzını sevenler için oluşturulmuş
+            bir markadır.
+          </p>
+          <p>
+            Amacımız sade, kaliteli ve günlük
+            kullanıma uygun ürünleri sizlerle
+            buluşturmak.
+          </p>
+        `;
+      }
+      if (type === "contact") {
+        title.textContent =
+          "İletişim";
+        content.innerHTML = `
+          <div class="contact-item">
+            <strong>
+              E-posta
+            </strong>
+            <span>
+              berkankorkmaz65@icloud.com
             </span>
-            <button
-              type="button"
-              onclick="increaseQuantity(${index})"
-              style="
-                width:32px;
-                height:32px;
-                border:none;
-                background:#111;
-                color:#fff;
-                font-size:20px;
-                cursor:pointer;
-              "
-            >
-              +
-            </button>
           </div>
-        </div>
-      </div>
-      <div style="
-        margin-top:10px;
-        font-weight:bold;
-      ">
-        Ara toplam: ${itemTotal} TL
-      </div>
-      <button
-        type="button"
-        onclick="removeFromCart(${index})"
-        style="
-          margin-top:8px;
-          padding:7px 12px;
-          border:1px solid #ddd;
-          background:#fff;
-          cursor:pointer;
-        "
-      >
-        Ürünü kaldır
-      </button>
-    `;
-    cartItems.appendChild(itemElement);
-  });
-  cartTotal.innerHTML = `
-    <div>
-      Toplam: ${total} TL
-    </div>
-    <button
-      type="button"
-      onclick="openOrderForm()"
-      style="
-        width:100%;
-        margin-top:15px;
-        padding:16px;
-        border:none;
-        background:#111;
-        color:white;
-        font-size:16px;
-        font-weight:bold;
-        cursor:pointer;
-      "
-    >
-      SİPARİŞİ TAMAMLA
-    </button>
-  `;
-  if (cartCount) {
-    cartCount.textContent = count;
-  }
-}
-// ============================
-// SİPARİŞ FORMU
-// ============================
-function openOrderForm() {
-  if (cart.length === 0) {
-    alert("Sepetiniz boş.");
-    return;
-  }
-  const orderForm =
-    document.getElementById("orderForm");
-  const orderSummary =
-    document.getElementById("orderSummary");
-  if (!orderForm) {
-    return;
-  }
-  let total = 0;
-  let summaryHTML = `
-    <strong>Sipariş Özeti</strong>
-    <br><br>
-  `;
-  cart.forEach(function(item) {
-    const itemTotal =
-      item.price * item.quantity;
-    total += itemTotal;
-    summaryHTML += `
-      ${item.name}
-      <br>
-      Beden: ${item.size}
-      <br>
-      Adet: ${item.quantity}
-      <br>
-      ${itemTotal} TL
-      <br><br>
-    `;
-  });
-  summaryHTML += `
-    <strong>Toplam: ${total} TL</strong>
-  `;
-  if (orderSummary) {
-    orderSummary.innerHTML =
-      summaryHTML;
-  }
-  orderForm.classList.add("active");
-  document.body.style.overflow = "hidden";
-}
-// ============================
-// SİPARİŞ FORMUNU KAPAT
-// ============================
-function closeOrderForm() {
-  const orderForm =
-    document.getElementById("orderForm");
-  if (orderForm) {
-    orderForm.classList.remove("active");
-  }
-  document.body.style.overflow = "auto";
-}
-// ============================
-// SİPARİŞ DETAYLARI
-// ============================
-function createOrderDetails() {
-  let total = 0;
-  let details = "";
-  cart.forEach(function(item) {
-    const itemTotal =
-      item.price * item.quantity;
-    total += itemTotal;
-    details +=
-      "Ürün: " + item.name + "\n" +
-      "Beden: " + item.size + "\n" +
-      "Adet: " + item.quantity + "\n" +
-      "Birim fiyat: " + item.price + " TL\n" +
-      "Ara toplam: " + itemTotal + " TL\n" +
-      "----------------------\n";
-  });
-  details +=
-    "\nTOPLAM: " + total + " TL";
-  return {
-    details: details,
-    total: total
-  };
-}
-// ============================
-// BAŞARI EKRANINI AÇ
-// ============================
-function showSuccessMessage(total) {
-  const successMessage =
-    document.getElementById("successMessage");
-  const successTotal =
-    document.getElementById("successTotal");
-  if (successTotal) {
-    successTotal.textContent =
-      "Sipariş toplamı: " + total + " TL";
-  }
-  if (successMessage) {
-    successMessage.classList.add("active");
-    document.body.style.overflow = "hidden";
-  } else {
-    // Eğer HTML eklenmemişse
-    // en azından kullanıcıya bilgi ver.
-    alert(
-      "Siparişiniz başarıyla alındı! 🎉\n\n" +
-      "Toplam: " +
-      total +
-      " TL"
-    );
-  }
-}
-// ============================
-// BAŞARI EKRANINI KAPAT
-// ============================
-function closeSuccessMessage() {
-  const successMessage =
-    document.getElementById("successMessage");
-  if (successMessage) {
-    successMessage.classList.remove("active");
-  }
-  document.body.style.overflow = "auto";
-}
-// ============================
-// SİPARİŞ GÖNDER
-// ============================
-async function submitOrder(event) {
-  event.preventDefault();
-  if (cart.length === 0) {
-    alert("Sepetiniz boş.");
-    return;
-  }
-  const nameElement =
-    document.getElementById("customerName");
-  const phoneElement =
-    document.getElementById("customerPhone");
-  const cityElement =
-    document.getElementById("customerCity");
-  const districtElement =
-    document.getElementById("customerDistrict");
-  const addressElement =
-    document.getElementById("customerAddress");
-  if (
-    !nameElement ||
-    !phoneElement ||
-    !cityElement ||
-    !districtElement ||
-    !addressElement
-  ) {
-    alert("Form alanları bulunamadı.");
-    return;
-  }
-  const name =
-    nameElement.value.trim();
-  const phone =
-    phoneElement.value.trim();
-  const city =
-    cityElement.value.trim();
-  const district =
-    districtElement.value.trim();
-  const address =
-    addressElement.value.trim();
-  if (
-    !name ||
-    !phone ||
-    !city ||
-    !district ||
-    !address
-  ) {
-    alert("Lütfen tüm bilgileri doldurun.");
-    return;
-  }
-  const order =
-    createOrderDetails();
-  // ============================
-  // FORMSPREE
-  // ============================
-  const formData =
-    new FormData();
-  formData.append(
-    "_subject",
-    "VEYRO Yeni Sipariş"
-  );
-  formData.append(
-    "Ad Soyad",
-    name
-  );
-  formData.append(
-    "Telefon",
-    phone
-  );
-  formData.append(
-    "İl",
-    city
-  );
-  formData.append(
-    "İlçe",
-    district
-  );
-  formData.append(
-    "Adres",
-    address
-  );
-  formData.append(
-    "Sipariş Detayları",
-    order.details
-  );
-  formData.append(
-    "Toplam Tutar",
-    order.total + " TL"
-  );
-  const submitButton =
-    document.querySelector(".send-order");
-  if (submitButton) {
-    submitButton.disabled = true;
-    submitButton.textContent =
-      "GÖNDERİLİYOR...";
-  }
-  try {
-    const response =
-      await fetch(
-        "https://formspree.io/f/mqpkznnp",
-        {
-          method: "POST",
-          body: formData,
-          headers: {
-            "Accept": "application/json"
-          }
-        }
-      );
-    if (response.ok) {
-      // Önce sipariş formunu ve sepeti kapat
-      closeOrderForm();
-      closeCart();
-      // Formu temizle
-      const form =
-        document.getElementById("orderFormElement");
-      if (form) {
-        form.reset();
+          <div class="contact-item">
+            <strong>
+              Instagram
+            </strong>
+            <span>
+              @41berkk.1
+            </span>
+          </div>
+          <div class="contact-item">
+            <strong>
+              Müşteri Hizmetleri
+              05072142165 📞
+            </strong>
+            <span>
+              Siparişleriniz ve sorularınız
+              için bizimle iletişime
+              geçebilirsiniz.
+            </span>
+          </div>
+        `;
       }
-      // Sepeti temizle
-      cart = [];
-      updateCart();
-      // Başarı ekranını göster
-      showSuccessMessage(order.total);
-    } else {
-      let errorMessage =
-        "Sipariş gönderilemedi.";
-      try {
-        const data =
-          await response.json();
-        if (
-          data &&
-          data.errors &&
-          data.errors.length
-        ) {
-          errorMessage =
-            data.errors
-              .map(function(error) {
-                return error.message;
-              })
-              .join("\n");
-        }
-      } catch (error) {
-        console.log(
-          "Formspree hata detayı alınamadı."
-        );
+      if (type === "shipping") {
+        title.textContent =
+          "Kargo ve Teslimat";
+        content.innerHTML = `
+          <p>
+            Siparişiniz onaylandıktan sonra
+            hazırlanarak kargoya teslim edilir.
+          </p>
+          <p>
+            Kargo süresi bulunduğunuz bölgeye
+            ve kargo firmasına göre değişiklik
+            gösterebilir.
+          </p>
+          <p>
+            Siparişiniz kargoya verildiğinde
+            gerekli bilgiler tarafınıza
+            iletilir.
+          </p>
+        `;
       }
-      alert(
-        errorMessage +
-        "\n\nLütfen tekrar deneyin."
-      );
+      if (type === "returns") {
+        title.textContent =
+          "İade ve Değişim";
+        content.innerHTML = `
+          <p>
+            İade ve değişim işlemleri için
+            öncelikle bizimle iletişime
+            geçmeniz gerekmektedir.
+          </p>
+          <p>
+            Ürünün kullanılmamış ve yeniden
+            satışa uygun durumda olması gerekir.
+          </p>
+          <p>
+            Detaylı bilgi için iletişim
+            bölümünden bizimle iletişime
+            geçebilirsiniz.
+          </p>
+        `;
+      }
+      if (type === "privacy") {
+        title.textContent =
+          "Gizlilik";
+        content.innerHTML = `
+          <p>
+            Sipariş sırasında paylaştığınız
+            bilgiler siparişinizi hazırlamak
+            ve sizinle iletişim kurmak amacıyla
+            kullanılır.
+          </p>
+          <p>
+            Bilgilerinizin güvenliğine
+            önem veriyoruz.
+          </p>
+        `;
+      }
+      if (!modal.open) modal.showModal();
+      
     }
-  } catch (error) {
-    console.error(
-      "Sipariş gönderme hatası:",
-      error
-    );
-    alert(
-      "İnternet bağlantısında bir sorun oluştu.\n\n" +
-      "Lütfen tekrar deneyin."
-    );
-  }
-  if (submitButton) {
-    submitButton.disabled = false;
-    submitButton.textContent =
-      "SİPARİŞİ GÖNDER";
-  }
-}
-// ============================
-// BAŞLANGIÇ
-// ============================
-console.log(
-  "VEYRO SCRIPT ÇALIŞIYOR"
-);
-updateCart();
+    function closeInfo() {
+      const modal =
+        document.getElementById("infoModal");
+      if (modal) {
+        if (modal.open) modal.close();
+      }
+      
+    }
